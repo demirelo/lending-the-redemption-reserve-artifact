@@ -16,6 +16,7 @@ Two versions of the paper are here. `short.pdf` is the 20-page version (16 pages
 | `scripts/numbers.py` | Every numerical example in the paper, blocks N01 to N17 |
 | `scripts/credit_frontier.py` | Exact-rational checks for the credit-capacity section |
 | `scripts/gen_differential.py` | Generator of the contract-versus-model traces |
+| `scripts/check_outputs.py` | Runs the commands below again and compares them with the saved outputs |
 | `empirics/` | Event data of the Baseline credit system and the analysis scripts |
 | `outputs/` | Saved outputs of the commands below, of `forge test` and of the Lean check |
 | `SHA256SUMS` | Hashes of the files in this repository |
@@ -31,6 +32,8 @@ python3 -I empirics/rewards.py
 ```
 
 From `lean/`: `lake build`. From `contracts/`: `forge test` (189 tests).
+
+`python3 -I scripts/check_outputs.py` runs these five commands and `scripts/make_macros.py`, and compares each result with the saved file in `outputs/` or `sections/`, byte for byte. It takes 2 to 3 minutes on 4 cores; `test_model.py` uses all cores.
 
 The Python scripts need Python 3 and no packages. None of them makes a network call; `empirics/fetch.py`, `empirics/supply.py` and `empirics/endpoint.py` download the data again from a public Ethereum endpoint if wanted.
 

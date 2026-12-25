@@ -273,7 +273,7 @@ print(f"accounts in debt at the end with no debt reduction: {len(never_reduced)}
 print(f"carried-over accounts {tot['snap']}: in debt at the end {tot['snap_open']} ({tot['snap_open']/tot['snap']:.1%}); "
       f"credit position unchanged {tot['snap_same']} ({tot['snap_same']/tot['snap']:.1%}); with later account activity "
       f"{tot['active']}, of these closed {tot['active_closed']} ({tot['active_closed']/tot['active']:.1%})")
-print(f"new accounts {len(new_accts)} (first credit event {dict(first_kind)}); loan episodes {len(episodes)} "
+print(f"new accounts {len(new_accts)} (first credit event {dict(sorted(first_kind.items()))}); loan episodes {len(episodes)} "
       f"(opened by {dict(ep_kind)}); closed {len(ep_closed)} (median age {med(ep_closed):.1f} d, within 30 d "
       f"{sum(1 for a in ep_closed if a <= 30)}); open {len(ep_open)} (median age {med(ep_open):.0f} d)")
 print(f"first episode of each new account: closed {len(first_closed)}, within 30 d "
