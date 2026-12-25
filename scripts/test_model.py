@@ -13,11 +13,15 @@ Usage:  python3 -I scripts/test_model.py [episodes] [steps]
    the lift cap.
 """
 import copy
+import os
 import random
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction as F
 
-sys.path.insert(0, __file__.rsplit("/", 1)[0])
+# appended, not inserted first: scripts/numbers.py must not hide the standard module "numbers"
+# when a worker process imports this file again (spawn start method, the default on macOS)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from dabc_model import DABC, Revert, WAD, BPS  # noqa: E402
 
 
@@ -89,6 +93,15 @@ def cap_price(m):
     return m.Pf if m.debt_cap == "floor" else (m.mint_price() or m.steps[-1][0])
 
 
+def snapshot(m):
+    """Copy of the model state. Same content as copy.deepcopy(m.__dict__), without its overhead."""
+    d = dict(m.__dict__)
+    d["steps"] = [s[:] for s in m.steps]
+    d["bal"] = dict(m.bal)
+    d["loans"] = {u: loan[:] for u, loan in m.loans.items()}
+    return d
+
+
 def episode(rng, steps, **mutant):
     """Run one random sequence; return (set of violated properties, executed ops)."""
     cap = rng.choice([5000, 8000, 9000, 9900, 10000])
@@ -101,7 +114,7 @@ def episode(rng, steps, **mutant):
             + ["close", "accrue", "skim"] + ["raise"] * 2 + ["reconf", "gamma", "donate"])
     for _ in range(steps):
         u = rng.choice(users)
-        snap = copy.deepcopy(m.__dict__)
+        snap = snapshot(m)
         op = rng.choice(menu)
         pre_surplus, pre_pf = m.surplus(), m.Pf
         try:
@@ -195,9 +208,9 @@ def run(name, episodes, steps, seed, **mutant):
         fails += bool(kinds)
         for k in kinds:
             tally[k] = tally.get(k, 0) + 1
-    print(f"{name:26s} episodes={episodes:6d} executed_ops={total_ops:9d} "
-          f"failing_episodes={fails:6d}  {dict(sorted(tally.items())) if tally else ''}")
-    return fails
+    line = (f"{name:26s} episodes={episodes:6d} executed_ops={total_ops:9d} "
+            f"failing_episodes={fails:6d}  {dict(sorted(tally.items())) if tally else ''}")
+    return fails, line
 
 
 def reshape_property(episodes, seed, cap):
@@ -353,18 +366,31 @@ if __name__ == "__main__":
     d = directed()
     print("directed boundary tests    failures=%d %s" % (len(d), d if d else ""))
     ok &= not d
-    ok &= run("SPEC", E, N, seed=1) == 0
-    ok &= run("SPEC + lift cap", E, N, seed=2, lift_cap=True) == 0
-    for label, kw in [("MUTANT lock rounds down", dict(lock_rounding="down")),
-                      ("MUTANT no floor guard", dict(floor_guard=False)),
-                      ("MUTANT debt cap at spot", dict(debt_cap="spot"))]:
-        ok &= run(label, max(500, E // 10), N, seed=3, **kw) > 0
-    for cap in (False, True):
-        t, rej, w, worst = reshape_property(E * 5, 11, cap)
-        print(f"mint-reshape-redeem lift_cap={cap!s:5s} trials={t} reshape_refused={rej} "
-              f"profitable={w} max_profit={worst}")
-        ok &= (w == 0) if cap else (w > 0)
-    t, v = sandwich_bound(E * 5, 12)
+    # Each run has its own seed, so the runs are independent and can use separate processes.
+    # The results are printed in a fixed order: the output does not depend on the process count.
+    with ProcessPoolExecutor(max_workers=os.cpu_count()) as pool:
+        specs = [pool.submit(run, "SPEC", E, N, seed=1),
+                 pool.submit(run, "SPEC + lift cap", E, N, seed=2, lift_cap=True)]
+        mutants = [pool.submit(run, label, max(500, E // 10), N, seed=3, **kw)
+                   for label, kw in [("MUTANT lock rounds down", dict(lock_rounding="down")),
+                                     ("MUTANT no floor guard", dict(floor_guard=False)),
+                                     ("MUTANT debt cap at spot", dict(debt_cap="spot"))]]
+        reshapes = [(cap, pool.submit(reshape_property, E * 5, 11, cap)) for cap in (False, True)]
+        sandwich = pool.submit(sandwich_bound, E * 5, 12)
+        for job in specs:
+            fails, line = job.result()
+            print(line, flush=True)
+            ok &= fails == 0
+        for job in mutants:
+            fails, line = job.result()
+            print(line, flush=True)
+            ok &= fails > 0
+        for cap, job in reshapes:
+            t, rej, w, worst = job.result()
+            print(f"mint-reshape-redeem lift_cap={cap!s:5s} trials={t} reshape_refused={rej} "
+                  f"profitable={w} max_profit={worst}", flush=True)
+            ok &= (w == 0) if cap else (w > 0)
+        t, v = sandwich.result()
     print(f"sandwich profit bound      trials={t} violations={v}")
     ok &= v == 0 and t > 0
     print("RESULT:", "PASS (spec holds; every mutant is caught)" if ok else "FAIL")
